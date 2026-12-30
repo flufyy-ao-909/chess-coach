@@ -4,8 +4,6 @@ Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor
 
 ![Icono](icons/icon128.png)
 
-> **Aviso de juego limpio:** esta ayuda es solo para estudio y análisis. Usarla en partidas en vivo (contra personas o con clasificación) rompe las reglas de Chess.com y puede causar la expulsión de la cuenta. Chess.com permite el uso de motores en análisis, no durante el juego.
-
 ## Qué hace
 
 - **Dos flechas sobre el tablero:** verde para el mejor movimiento y roja para el segundo mejor.

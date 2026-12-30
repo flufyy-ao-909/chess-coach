@@ -6,14 +6,9 @@
   'use strict';
 
   if (window.top !== window) return;
-  var CC_SYMBOL = Symbol.for('cc');
-  if (window[CC_SYMBOL]) return;
-  Object.defineProperty(window, CC_SYMBOL, {
-    value: true,
-    writable: false,
-    enumerable: false,
-    configurable: false
-  });
+  const CC_LOADED = Symbol.for("cc");
+  if (window[CC_LOADED]) return;
+  window[CC_LOADED] = true;
 
   var MOVETIME = { rapido: 250, normal: 1000, fuerte: 2000 };
   var MULTIPV = { rapido: 2, normal: 3, fuerte: 3 };
@@ -520,7 +515,7 @@
 
   var PANEL_CSS = [
     ':host{all:initial}',
-    '.panel-float{position:fixed;right:16px;top:110px;width:320px;background:linear-gradient(180deg,#151a21 0%,#10141a 100%);color:#e8edf3;',
+    '.panel{position:fixed;right:16px;top:110px;width:320px;background:linear-gradient(180deg,#151a21 0%,#10141a 100%);color:#e8edf3;',
     'border:1px solid #2a3340;border-radius:16px;box-shadow:0 18px 45px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.04);',
     'font-family:"Segoe UI",Roboto,Arial,sans-serif;font-size:13px;z-index:2147483600;user-select:none;overflow:hidden}',
     '.head{display:flex;align-items:center;gap:9px;padding:11px 12px;background:linear-gradient(135deg,#14261e 0%,#18202b 55%,#141a22 100%);border-bottom:1px solid #232c38;cursor:move}',
@@ -540,18 +535,18 @@
     '.dot.live{background:#22c55e;box-shadow:0 0 8px #22c55e;animation:fbpulse 1s infinite}',
     '.dot.err{background:#ef4444}',
     '@keyframes fbpulse{0%,100%{opacity:1}50%{opacity:.3}}',
-    '.eval-bar{position:relative;height:8px;border-radius:99px;background:#0d1117;border:1px solid #242d39;overflow:hidden}',
+    '.evalbar{position:relative;height:8px;border-radius:99px;background:#0d1117;border:1px solid #242d39;overflow:hidden}',
     '.evfill{position:absolute;left:0;top:0;bottom:0;width:50%;background:linear-gradient(90deg,#d7dde4,#f8fafc);border-radius:99px;transition:width .25s ease}',
     '.rows{display:flex;flex-direction:column;gap:6px;min-height:70px;margin-top:10px}',
-    '.move-hint{display:flex;align-items:center;gap:9px;background:#1a212b;border:1px solid #26303d;border-radius:10px;padding:8px 10px}',
-    '.move-hint.best{border-color:rgba(34,197,94,.55);background:linear-gradient(135deg,rgba(34,197,94,.17),rgba(34,197,94,.04));box-shadow:0 0 18px rgba(34,197,94,.08)}',
-    '.move-hint.second{border-color:rgba(239,68,68,.45);background:linear-gradient(135deg,rgba(239,68,68,.13),rgba(239,68,68,.03))}',
-    '.move-hint .rk{width:20px;height:20px;border-radius:6px;background:#2a3340;color:#cbd5e1;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}',
-    '.move-hint.best .rk{background:#22c55e;color:#052012}',
-    '.move-hint.second .rk{background:#ef4444;color:#2b0707}',
-    '.move-hint .mv{font-weight:800;font-size:18px;letter-spacing:.3px;flex:1;color:#fff}',
-    '.move-hint.best .mv{font-size:22px}',
-    '.move-hint .ev{font-variant-numeric:tabular-nums;font-weight:700;font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.06);color:#cbd5e1}',
+    '.row{display:flex;align-items:center;gap:9px;background:#1a212b;border:1px solid #26303d;border-radius:10px;padding:8px 10px}',
+    '.row.best{border-color:rgba(34,197,94,.55);background:linear-gradient(135deg,rgba(34,197,94,.17),rgba(34,197,94,.04));box-shadow:0 0 18px rgba(34,197,94,.08)}',
+    '.row.second{border-color:rgba(239,68,68,.45);background:linear-gradient(135deg,rgba(239,68,68,.13),rgba(239,68,68,.03))}',
+    '.row .rk{width:20px;height:20px;border-radius:6px;background:#2a3340;color:#cbd5e1;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}',
+    '.row.best .rk{background:#22c55e;color:#052012}',
+    '.row.second .rk{background:#ef4444;color:#2b0707}',
+    '.row .mv{font-weight:800;font-size:18px;letter-spacing:.3px;flex:1;color:#fff}',
+    '.row.best .mv{font-size:22px}',
+    '.row .ev{font-variant-numeric:tabular-nums;font-weight:700;font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.06);color:#cbd5e1}',
     '.row .ev.pos{color:#4ade80;background:rgba(34,197,94,.12)}',
     '.row .ev.neg{color:#f87171;background:rgba(239,68,68,.12)}',
     '.msg{color:#9aa5b4;font-size:12px;padding:8px 2px}',
@@ -564,8 +559,7 @@
 
   function buildPanel() {
     host = document.createElement('div');
-    host.id = 'panel-float';
-    host.className = 'panel-float';
+    host.id = 'cc-panel';
     root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
 
     var style = document.createElement('style');
@@ -573,7 +567,7 @@
     root.appendChild(style);
 
     var panel = document.createElement('div');
-    panel.className = 'panel-float';
+    panel.className = 'panel';
     panel.innerHTML =
       '<div class="head">' +
         '<img class="logo" alt="">' +
@@ -583,7 +577,7 @@
       '</div>' +
       '<div class="body">' +
         '<div class="status"><span class="pill turn">—</span><span class="eng"><span class="dot"></span><span class="engt">Cargando motor…</span></span></div>' +
-        '<div class="eval-bar"><div class="evfill"></div></div>' +
+        '<div class="evalbar"><div class="evfill"></div></div>' +
         '<div class="rows"><div class="msg">Esperando el tablero…</div></div>' +
         '<div class="foot">' +
           '<label class="field">Estilo<select class="styleSel"><option value="agresivo">Agresivo</option><option value="preciso">Preciso</option></select></label>' +
@@ -634,14 +628,9 @@
       ui.pause.title = paused ? 'Reanudar' : 'Pausar';
       if (paused) {
         pendingFen = null;
-        if (engineFrame) {
-          if (engineFrame.parentNode) engineFrame.parentNode.removeChild(engineFrame);
-          engineFrame = null;
-        }
-        engineReady = false;
-      } else {
-        makeEngineFrame();
-        if (lastState) pendingFen = lastState.fen;
+        postToEngine({ type: 'stop' });
+      } else if (lastState) {
+        requestAnalysis(lastState.fen);
       }
       renderPanel();
       drawArrows();
@@ -765,7 +754,7 @@
         if (wv > 0.2) cls += ' pos';
         else if (wv < -0.2) cls += ' neg';
       }
-      html += '<div class="move-hint' + (i === 0 ? ' best' : (i === 1 ? ' second' : '')) + '">' +
+      html += '<div class="row' + (i === 0 ? ' best' : (i === 1 ? ' second' : '')) + '">' +
         '<span class="rk">' + (i + 1) + '</span>' +
         '<span class="mv">' + esc(san) + '</span>' +
         '<span class="' + cls + '">' + esc(ev) + '</span>' +
@@ -831,8 +820,7 @@
   function drawArrows() {
     if (!arrowSvg) {
       arrowSvg = document.createElementNS(SVG_NS, 'svg');
-      arrowSvg.id = 'svg-overlay';
-      arrowSvg.setAttribute('class', 'svg-overlay move-hint');
+      arrowSvg.id = 'cc-arrows';
       arrowSvg.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483500;';
       (document.body || document.documentElement).appendChild(arrowSvg);
     }
@@ -938,7 +926,6 @@
 
     // Si el iframe del motor se pierde, se vuelve a crear.
     setInterval(function () {
-      if (paused) return;
       if ((!engineFrame || !engineFrame.isConnected) && Date.now() > retryEngineAt) {
         retryEngineAt = Date.now() + 2000;
         engineReady = false;

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "chess-coach",
-  "version": "1.6.1",
+  "version": "1.6.2",
   "description": "Herramienta de análisis de partidas de ajedrez.",
   "icons": {
     "16": "icons/icon16.png",
@@ -10,12 +10,8 @@
     "128": "icons/icon128.png"
   },
   "permissions": ["activeTab", "scripting"],
-  "action": {
-    "default_title": "chess-coach"
-  },
-  "background": {
-    "service_worker": "background.js"
-  },
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Activar análisis" },
   "web_accessible_resources": [
     {
       "resources": ["engine.html", "engine.js", "stockfish.js", "stockfish.wasm", "icons/icon48.png"],
