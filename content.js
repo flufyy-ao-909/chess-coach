@@ -559,7 +559,7 @@
 
   function buildPanel() {
     host = document.createElement('div');
-    host.id = 'panel-float';
+    host.id = 'cc-panel';
     root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
 
     var style = document.createElement('style');
@@ -820,7 +820,7 @@
   function drawArrows() {
     if (!arrowSvg) {
       arrowSvg = document.createElementNS(SVG_NS, 'svg');
-      arrowSvg.id = 'move-hint';
+      arrowSvg.id = 'cc-arrows';
       arrowSvg.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483500;';
       (document.body || document.documentElement).appendChild(arrowSvg);
     }
