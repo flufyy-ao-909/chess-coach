@@ -13,7 +13,8 @@
   var MOVETIME = { rapido: 250, normal: 1000, fuerte: 2000 };
   var MULTIPV = { rapido: 2, normal: 3, fuerte: 3 };
   var depthKey = 'normal';
-  var styleKey = 'agresivo'; // 'agresivo' | 'preciso'
+  var styleKey = 'agresivo'; // 'agresivo' | 'preciso' | 'humano-preciso' | 'humano-agresivo'
+  var humanElo = 2100; // ELO objetivo para modos humanos (Stockfish UCI_Elo)
   var paused = false;
   var engineReady = false;
   var engineFailed = '';
@@ -342,12 +343,14 @@
       return;
     }
     latestRequest = { id: ++requestId, fen: fen };
+    var human = styleKey.indexOf('humano') === 0;
     postToEngine({
       type: 'analyze',
       id: latestRequest.id,
       fen: fen,
       movetime: MOVETIME[depthKey] || 1000,
-      multipv: (typeof MULTIPV === 'object' ? (MULTIPV[depthKey] || 3) : MULTIPV)
+      multipv: (typeof MULTIPV === 'object' ? (MULTIPV[depthKey] || 3) : MULTIPV),
+      elo: human ? humanElo : null
     });
   }
 
@@ -409,7 +412,7 @@
   }
 
   function kingSquare(grid, color) {
-    var k = color === 'w' ? 'k' : 'K';
+    var k = color === 'w' ? 'K' : 'k';
     for (var r = 0; r < 8; r++) {
       for (var c = 0; c < 8; c++) {
         if (grid[r][c] === k) return { file: c + 1, rank: 8 - r };
@@ -486,17 +489,87 @@
   // La diferencia maxima permitida con la mejor evaluacion es AGGRO_WINDOW centipeones.
   var AGGRO_WINDOW = 60;
 
+  function cloneGrid(g) {
+    var out = [];
+    for (var r = 0; r < 8; r++) out.push(g[r].slice());
+    return out;
+  }
+
+  function applyMoveToGrid(grid, uci) {
+    var g = cloneGrid(grid);
+    var ff = uci.charCodeAt(0) - 97, fr = parseInt(uci[1], 10);
+    var tf = uci.charCodeAt(2) - 97, tr = parseInt(uci[3], 10);
+    var fromR = 8 - fr, fromC = ff, toR = 8 - tr, toC = tf;
+    var piece = g[fromR][fromC];
+    g[fromR][fromC] = '';
+    if (uci.length > 4) {
+      var prom = uci.charAt(4);
+      piece = (piece === piece.toUpperCase()) ? prom.toUpperCase() : prom.toLowerCase();
+    }
+    // captura al paso
+    if ((piece === 'P' || piece === 'p') && ff !== tf && grid[8 - tr][tf] === '') {
+      g[8 - fr][tf] = '';
+    }
+    g[toR][toC] = piece;
+    // enroque: mover la torre
+    if (piece.toUpperCase() === 'K' && Math.abs(tf - ff) === 2) {
+      if (tf > ff) { g[8 - tr][7] = ''; g[8 - tr][5] = (piece === 'K' ? 'R' : 'r'); }
+      else { g[8 - tr][0] = ''; g[8 - tr][3] = (piece === 'K' ? 'R' : 'r'); }
+    }
+    return g;
+  }
+
+  function givesCheck(uci, grid, turn) {
+    if (!uci || uci.length < 4) return false;
+    var g2 = applyMoveToGrid(grid, uci);
+    var ekColor = turn === 'w' ? 'b' : 'w';
+    var ek = kingSquare(g2, ekColor);
+    if (!ek) return false;
+    for (var r = 0; r < 8; r++) {
+      for (var c = 0; c < 8; c++) {
+        var p = g2[r][c];
+        if (!p) continue;
+        var mine = turn === 'w' ? (p === p.toUpperCase()) : (p === p.toLowerCase());
+        if (!mine) continue;
+        if (attacksKing(g2, c + 1, 8 - r, turn, ek)) return true;
+      }
+    }
+    return false;
+  }
+
+  function humanBonus(uci, grid, turn) {
+    if (!uci || uci.length < 4) return 0;
+    var ff = uci.charCodeAt(0) - 96, fr = parseInt(uci[1], 10);
+    var tf = uci.charCodeAt(2) - 96, tr = parseInt(uci[3], 10);
+    var piece = (cell(grid, ff, fr) || '').toUpperCase();
+    var target = cell(grid, tf, tr);
+    var bonus = 0;
+    if (target) bonus += 22;                                   // captura (concreta)
+    if (uci.length > 4) bonus += 28;                           // coronacion
+    if (piece === 'K' && Math.abs(tf - ff) === 2) bonus += 12; // enroque
+    if (givesCheck(uci, grid, turn)) bonus += 32;              // jaque (forzante)
+    if ((piece === 'N' || piece === 'B' || piece === 'Q') && (turn === 'w' ? fr === 1 : fr === 8)) bonus += 14; // desarrollo
+    if (piece === 'P' && (tf === 4 || tf === 5) && (turn === 'w' ? tr <= 4 : tr >= 5)) bonus += 10; // peon central
+    var centerSquares = { '44': 1, '54': 1, '45': 1, '55': 1 };
+    if (centerSquares[tf + '' + tr]) bonus += 8;
+    return bonus;
+  }
+
   function rankLines(lines, grid, turn) {
-    if (!lines || lines.length < 2 || styleKey !== 'agresivo') return lines;
+    if (!lines || lines.length < 2) return lines;
+    if (styleKey === 'preciso' || styleKey === 'humano-preciso') return lines;
+    var isHumano = styleKey.indexOf('humano') === 0;
+    var windowCp = isHumano ? 80 : AGGRO_WINDOW;
+    var bonusFn = isHumano ? humanBonus : aggroBonus;
     var scored = lines.map(function (ln, i) {
-      return { ln: ln, i: i, cp: toCp(ln.score), bonus: aggroBonus(ln.pv && ln.pv[0], grid, turn) };
+      return { ln: ln, i: i, cp: toCp(ln.score), bonus: bonusFn(ln.pv && ln.pv[0], grid, turn) };
     });
     var bestCp = scored[0].cp;
     var chosen = scored[0];
     var chosenVal = -Infinity;
     for (var k = 0; k < scored.length; k++) {
       var s = scored[k];
-      if (s.cp < bestCp - AGGRO_WINDOW) continue;
+      if (s.cp < bestCp - windowCp) continue;
       var v = s.cp + s.bonus;
       if (v > chosenVal) { chosenVal = v; chosen = s; }
     }
@@ -580,8 +653,9 @@
         '<div class="evalbar"><div class="evfill"></div></div>' +
         '<div class="rows"><div class="msg">Esperando el tablero…</div></div>' +
         '<div class="foot">' +
-          '<label class="field">Estilo<select class="styleSel"><option value="agresivo">Agresivo</option><option value="preciso">Preciso</option></select></label>' +
+          '<label class="field">Estilo<select class="styleSel"><option value="agresivo">Agresivo</option><option value="preciso">Preciso</option><option value="humano-preciso">Humano preciso</option><option value="humano-agresivo">Humano agresivo</option></select></label>' +
           '<label class="field">Fuerza<select class="depthSel"><option value="rapido">Rápido</option><option value="normal">Normal</option><option value="fuerte">Fuerte</option></select></label>' +
+          '<label class="field">ELO humano<select class="eloSel"><option value="1400">1400</option><option value="1600">1600</option><option value="1800">1800</option><option value="2000">2000</option><option value="2100" selected>2100</option><option value="2300">2300</option><option value="2500">2500</option></select></label>' +
         '</div>' +
         '<div class="warn">Solo para análisis y estudio. Usar esta ayuda en partidas en vivo viola las normas de chess.com.</div>' +
       '</div>';
@@ -598,9 +672,11 @@
     ui.rows = panel.querySelector('.rows');
     ui.styleSel = panel.querySelector('.styleSel');
     ui.depthSel = panel.querySelector('.depthSel');
+    ui.eloSel = panel.querySelector('.eloSel');
     ui.pause = panel.querySelector('.pause');
     ui.styleSel.value = styleKey;
     ui.depthSel.value = depthKey;
+    ui.eloSel.value = String(humanElo);
 
     function reanalyze() {
       if (!paused && lastState) {
@@ -612,14 +688,32 @@
     }
 
     ui.styleSel.addEventListener('change', function () {
+      var prevHuman = styleKey.indexOf('humano') === 0;
       styleKey = ui.styleSel.value;
+      var nowHuman = styleKey.indexOf('humano') === 0;
       renderPanel();
       drawArrows();
+      if (prevHuman !== nowHuman && lastState) {
+        shown = null;
+        renderPanel();
+        drawArrows();
+        requestAnalysis(lastState.fen);
+      }
     });
 
     ui.depthSel.addEventListener('change', function () {
       depthKey = ui.depthSel.value;
       reanalyze();
+    });
+
+    ui.eloSel.addEventListener('change', function () {
+      humanElo = parseInt(ui.eloSel.value, 10) || 2100;
+      if (styleKey.indexOf('humano') === 0 && lastState) {
+        shown = null;
+        renderPanel();
+        drawArrows();
+        requestAnalysis(lastState.fen);
+      }
     });
 
     ui.pause.addEventListener('click', function () {

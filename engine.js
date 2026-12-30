@@ -128,6 +128,12 @@
   }
 
   function start(req) {
+    if (req.elo) {
+      send('setoption name UCI_LimitStrength value true');
+      send('setoption name UCI_Elo value ' + req.elo);
+    } else {
+      send('setoption name UCI_LimitStrength value false');
+    }
     current = { id: req.id, fen: req.fen, depth: req.depth, multipv: req.multipv, lines: {}, maxDepth: 0, lastEmit: 0 };
     send('setoption name MultiPV value ' + req.multipv);
     send('position fen ' + req.fen);
@@ -152,7 +158,7 @@
     var d = e.data;
     if (!d || d.source !== 'cb-msg') return;
     if (d.type === 'analyze') {
-      analyze({ id: d.id, fen: d.fen, multipv: d.multipv || 3, movetime: d.movetime || 1000 });
+      analyze({ id: d.id, fen: d.fen, multipv: d.multipv || 3, movetime: d.movetime || 1000, elo: d.elo || null });
     } else if (d.type === 'stop') {
       pending = null;
       if (current) send('stop');
