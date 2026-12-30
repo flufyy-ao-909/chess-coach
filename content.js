@@ -6,8 +6,8 @@
   'use strict';
 
   if (window.top !== window) return;
-  if (window.__cbLoaded) return;
-  window.__cbLoaded = true;
+  if (window.__fbChessLoaded) return;
+  window.__fbChessLoaded = true;
 
   var MOVETIME = { rapido: 500, normal: 1000, fuerte: 2000 };
   var MULTIPV = 3;
@@ -279,9 +279,7 @@
     engineFrame = document.createElement('iframe');
     engineFrame.src = chrome.runtime.getURL('engine.html');
     engineFrame.setAttribute('aria-hidden', 'true');
-    // Marco sin pistas: sin src en atributos visibles, sin dimensiones raras.
-    engineFrame.style.cssText = 'position:fixed;width:1px;height:1px;border:0;opacity:0;pointer-events:none;left:0;top:0;z-index:-1;';
-    engineFrame.setAttribute('tabindex', '-1');
+    engineFrame.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px;top:-9999px;';
     (document.body || document.documentElement).appendChild(engineFrame);
     retryEngineAt = 0;
   }
@@ -289,14 +287,14 @@
   function postToEngine(msg) {
     var win = engineFrame && engineFrame.contentWindow;
     if (!win) return;
-    msg.source = 'cb-ui';
+    msg.source = 'fbchess-ui';
     win.postMessage(msg, '*');
   }
 
   window.addEventListener('message', function (e) {
     if (!engineFrame || e.source !== engineFrame.contentWindow) return;
     var d = e.data;
-    if (!d || d.source !== 'cb-engine') return;
+    if (!d || d.source !== 'fbchess-engine') return;
 
     if (d.type === 'ready') {
       engineReady = true;
@@ -526,7 +524,7 @@
 
   function buildPanel() {
     host = document.createElement('div');
-    host.id = 'cb-panel';
+    host.id = 'fbchess-panel-host';
     root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
 
     var style = document.createElement('style');
@@ -787,11 +785,9 @@
   function drawArrows() {
     if (!arrowSvg) {
       arrowSvg = document.createElementNS(SVG_NS, 'svg');
-      arrowSvg.id = 'cb-arrows';
+      arrowSvg.id = 'fbchess-arrows';
       arrowSvg.setAttribute('aria-hidden', 'true');
       arrowSvg.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483500;';
-      // Sin atributos que delaten la extension.
-      arrowSvg.removeAttribute('aria-hidden');
       (document.body || document.documentElement).appendChild(arrowSvg);
     }
     while (arrowSvg.firstChild) arrowSvg.removeChild(arrowSvg.firstChild);
