@@ -1,6 +1,7 @@
 /* Mejores movimientos para Chess.com
    Lee el tablero del DOM, pide el analisis a Stockfish (iframe de la extension)
-   y muestra los mejores movimientos en un panel y con flechas. */
+   y muestra los mejores movimientos en un panel y con flechas (verde = mejor,
+   roja = segunda mejor). */
 (function () {
   'use strict';
 
@@ -8,8 +9,10 @@
   if (window.__fbChessLoaded) return;
   window.__fbChessLoaded = true;
 
-  var DEPTHS = { rapido: 10, normal: 14, fuerte: 18 };
+  var DEPTHS = { rapido: 12, normal: 16, fuerte: 20 };
+  var MULTIPV = 4;
   var depthKey = 'normal';
+  var styleKey = 'agresivo'; // 'agresivo' | 'preciso'
   var paused = false;
   var engineReady = false;
   var engineFailed = '';
@@ -20,7 +23,7 @@
   var prevGrid = null;       // posicion anterior, para detectar en passant
   var requestId = 0;
   var latestRequest = null;  // {id, fen}
-  var shown = null;          // {fen, lines} resultado que se muestra
+  var shown = null;          // {fen, lines, depth, done} resultado que se muestra
   var pendingFen = null;     // FEN en espera de que el motor cargue
   var debounceTimer = null;
   var lastTurnGuess = 'w';
@@ -310,9 +313,16 @@
       renderPanel();
       return;
     }
+    if (d.type === 'partial') {
+      if (!latestRequest || d.id !== latestRequest.id) return; // resultado viejo
+      shown = { fen: latestRequest.fen, lines: d.lines || [], depth: d.depth || 0, done: false };
+      renderPanel();
+      drawArrows();
+      return;
+    }
     if (d.type === 'result') {
       if (!latestRequest || d.id !== latestRequest.id) return; // resultado viejo
-      shown = { fen: latestRequest.fen, lines: d.lines || [] };
+      shown = { fen: latestRequest.fen, lines: d.lines || [], depth: d.depth || 0, done: true };
       renderPanel();
       drawArrows();
     }
@@ -322,7 +332,7 @@
     if (debounceTimer) clearTimeout(debounceTimer);
     debounceTimer = setTimeout(function () {
       requestAnalysis(fen);
-    }, 220);
+    }, 80);
   }
 
   function requestAnalysis(fen) {
@@ -336,8 +346,8 @@
       type: 'analyze',
       id: latestRequest.id,
       fen: fen,
-      depth: DEPTHS[depthKey] || 14,
-      multipv: 3
+      depth: DEPTHS[depthKey] || 16,
+      multipv: MULTIPV
     });
   }
 
@@ -381,6 +391,88 @@
     return (w > 0 ? '+' : '') + w.toFixed(2);
   }
 
+  // Ventaja en peones desde el punto de vista de las blancas (para la barra).
+  function evalWhite(score, turn) {
+    if (!score) return null;
+    var sign = turn === 'w' ? 1 : -1;
+    if (score.type === 'mate') return score.value * sign > 0 ? 99 : -99;
+    return (score.value / 100) * sign;
+  }
+
+  /* ------------------------ Modo agresivo --------------------------------- */
+
+  // Valor en centipeones desde el punto de vista del lado que mueve.
+  function toCp(score) {
+    if (!score) return 0;
+    if (score.type === 'mate') return score.value > 0 ? 100000 - score.value : -100000 - score.value;
+    return score.value;
+  }
+
+  function kingSquare(grid, color) {
+    var k = color === 'w' ? 'k' : 'K';
+    for (var r = 0; r < 8; r++) {
+      for (var c = 0; c < 8; c++) {
+        if (grid[r][c] === k) return { file: c + 1, rank: 8 - r };
+      }
+    }
+    return null;
+  }
+
+  // Bonus de agresividad: premia capturas, coronaciones, enroques y ataques al rey.
+  function aggroBonus(uci, grid, turn) {
+    if (!uci || uci.length < 4) return 0;
+    var ff = uci.charCodeAt(0) - 96, fr = parseInt(uci[1], 10);
+    var tf = uci.charCodeAt(2) - 96, tr = parseInt(uci[3], 10);
+    var piece = (cell(grid, ff, fr) || '').toUpperCase();
+    var target = cell(grid, tf, tr);
+    var bonus = 0;
+
+    if (target) bonus += 25;                                   // captura
+    if (uci.length > 4) bonus += 45;                           // coronacion
+    if (piece === 'K' && Math.abs(tf - ff) === 2) bonus += 15; // enroque
+    if (piece === 'P') {
+      var dir = turn === 'w' ? 1 : -1;
+      if ((tr - fr) * dir > 0) {
+        var ek0 = kingSquare(grid, turn === 'w' ? 'b' : 'w');
+        if (ek0 && Math.abs(tf - ek0.file) <= 2) bonus += 10;   // peon que avanza hacia el rey rival
+        if ((turn === 'w' && tr >= 6) || (turn === 'b' && tr <= 3)) bonus += 15; // peon cerca de coronar
+      }
+    }
+    var ek = kingSquare(grid, turn === 'w' ? 'b' : 'w');
+    if (ek) {
+      var dist = Math.max(Math.abs(ek.file - tf), Math.abs(ek.rank - tr));
+      if (dist <= 1) bonus += 25;                              // pieza junto al rey rival
+      else if (dist === 2) bonus += 10;
+    }
+    return bonus;
+  }
+
+  // En modo agresivo, entre lineas casi iguales de buenas, elige la mas agresiva.
+  // La diferencia maxima permitida con la mejor evaluacion es AGGRO_WINDOW centipeones.
+  var AGGRO_WINDOW = 45;
+
+  function rankLines(lines, grid, turn) {
+    if (!lines || lines.length < 2 || styleKey !== 'agresivo') return lines;
+    var scored = lines.map(function (ln, i) {
+      return { ln: ln, i: i, cp: toCp(ln.score), bonus: aggroBonus(ln.pv && ln.pv[0], grid, turn) };
+    });
+    var bestCp = scored[0].cp;
+    var chosen = scored[0];
+    var chosenVal = -Infinity;
+    for (var k = 0; k < scored.length; k++) {
+      var s = scored[k];
+      if (s.cp < bestCp - AGGRO_WINDOW) continue;
+      var v = s.cp + s.bonus;
+      if (v > chosenVal) { chosenVal = v; chosen = s; }
+    }
+    if (chosen.i === 0) return lines;
+    var out = [chosen.ln];
+    for (var j = 0; j < scored.length; j++) {
+      if (scored[j].i !== chosen.i) out.push(scored[j].ln);
+    }
+    return out;
+  }
+
   /* ----------------------------- Panel UI --------------------------------- */
 
   var host = null, root = null;
@@ -388,33 +480,46 @@
 
   var PANEL_CSS = [
     ':host{all:initial}',
-    '.panel{position:fixed;right:16px;top:110px;width:260px;background:#1f232b;color:#e9edf2;',
-    'border:1px solid #39404c;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);',
+    '.panel{position:fixed;right:16px;top:110px;width:288px;background:linear-gradient(180deg,#151a21 0%,#10141a 100%);color:#e8edf3;',
+    'border:1px solid #2a3340;border-radius:16px;box-shadow:0 18px 45px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.04);',
     'font-family:"Segoe UI",Roboto,Arial,sans-serif;font-size:13px;z-index:2147483600;user-select:none;overflow:hidden}',
-    '.head{display:flex;align-items:center;justify-content:space-between;padding:9px 12px;background:#2a303a;cursor:move}',
-    '.title{font-weight:700;font-size:13px;letter-spacing:.2px}',
-    '.head button{background:transparent;border:0;color:#aab3c0;font-size:16px;line-height:1;cursor:pointer;padding:2px 6px;border-radius:6px}',
-    '.head button:hover{background:#3a4250;color:#fff}',
-    '.body{padding:10px 12px 12px}',
-    '.status{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#9aa5b4;margin-bottom:8px}',
-    '.turn b{color:#fff}',
-    '.rows{display:flex;flex-direction:column;gap:6px;min-height:64px}',
-    '.row{display:flex;align-items:center;gap:8px;background:#272c35;border-radius:8px;padding:7px 9px;border-left:3px solid #4b5563}',
-    '.row.best{border-left-color:#22c55e;background:#233029}',
-    '.row .rk{width:18px;height:18px;border-radius:50%;background:#3a4250;color:#cbd5e1;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex:none}',
-    '.row.best .rk{background:#22c55e;color:#0b1a10}',
-    '.row .mv{font-weight:700;font-size:15px;letter-spacing:.3px;flex:1}',
-    '.row .ev{font-variant-numeric:tabular-nums;font-weight:600;font-size:12px;color:#cbd5e1}',
-    '.row .ev.pos{color:#4ade80}.row .ev.neg{color:#f87171}',
-    '.row .ln{font-size:11px;color:#8b95a5;margin-left:4px;font-weight:400}',
+    '.head{display:flex;align-items:center;gap:9px;padding:11px 12px;background:linear-gradient(135deg,#14261e 0%,#18202b 55%,#141a22 100%);border-bottom:1px solid #232c38;cursor:move}',
+    '.logo{width:30px;height:30px;border-radius:8px;flex:none;display:block}',
+    '.titles{flex:1;min-width:0}',
+    '.title{font-weight:700;font-size:13.5px;letter-spacing:.2px;color:#fff;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
+    '.sub{font-size:10px;color:#7d8b9c;margin-top:3px;letter-spacing:.6px;text-transform:uppercase;font-weight:600}',
+    '.iconbtn{background:rgba(255,255,255,.06);border:1px solid #2d3745;color:#cbd5e1;font-size:12px;line-height:1;cursor:pointer;padding:5px 7px;border-radius:8px;flex:none}',
+    '.iconbtn:hover{background:rgba(255,255,255,.13);color:#fff}',
+    '.body{padding:11px 12px 12px}',
+    '.status{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:9px}',
+    '.pill{font-size:11px;font-weight:700;padding:3px 10px;border-radius:99px;background:#1c2530;border:1px solid #2b3645;color:#cbd5e1}',
+    '.pill.w{background:#edf1f5;color:#0f172a;border-color:#edf1f5}',
+    '.pill.b{background:#1f2937;color:#f3f4f6;border-color:#4b5563}',
+    '.eng{font-size:11px;color:#8b97a8;display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}',
+    '.dot{width:7px;height:7px;border-radius:50%;background:#64748b;display:inline-block;flex:none}',
+    '.dot.live{background:#22c55e;box-shadow:0 0 8px #22c55e;animation:fbpulse 1s infinite}',
+    '.dot.err{background:#ef4444}',
+    '@keyframes fbpulse{0%,100%{opacity:1}50%{opacity:.3}}',
+    '.evalbar{position:relative;height:8px;border-radius:99px;background:#0d1117;border:1px solid #242d39;overflow:hidden}',
+    '.evfill{position:absolute;left:0;top:0;bottom:0;width:50%;background:linear-gradient(90deg,#d7dde4,#f8fafc);border-radius:99px;transition:width .25s ease}',
+    '.rows{display:flex;flex-direction:column;gap:6px;min-height:70px;margin-top:10px}',
+    '.row{display:flex;align-items:center;gap:9px;background:#1a212b;border:1px solid #26303d;border-radius:10px;padding:8px 10px}',
+    '.row.best{border-color:rgba(34,197,94,.55);background:linear-gradient(135deg,rgba(34,197,94,.17),rgba(34,197,94,.04));box-shadow:0 0 18px rgba(34,197,94,.08)}',
+    '.row.second{border-color:rgba(239,68,68,.45);background:linear-gradient(135deg,rgba(239,68,68,.13),rgba(239,68,68,.03))}',
+    '.row .rk{width:20px;height:20px;border-radius:6px;background:#2a3340;color:#cbd5e1;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}',
+    '.row.best .rk{background:#22c55e;color:#052012}',
+    '.row.second .rk{background:#ef4444;color:#2b0707}',
+    '.row .mv{font-weight:800;font-size:16px;letter-spacing:.3px;flex:1;color:#fff}',
+    '.row.best .mv{font-size:19px}',
+    '.row .ev{font-variant-numeric:tabular-nums;font-weight:700;font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.06);color:#cbd5e1}',
+    '.row .ev.pos{color:#4ade80;background:rgba(34,197,94,.12)}',
+    '.row .ev.neg{color:#f87171;background:rgba(239,68,68,.12)}',
     '.msg{color:#9aa5b4;font-size:12px;padding:8px 2px}',
     '.msg.err{color:#fca5a5}',
-    '.foot{display:flex;align-items:center;justify-content:space-between;margin-top:10px;gap:8px}',
-    '.foot label{display:flex;align-items:center;gap:6px;color:#9aa5b4;font-size:12px}',
-    'select{background:#2a303a;color:#e9edf2;border:1px solid #444d5c;border-radius:6px;padding:3px 6px;font-size:12px}',
-    '.btn{background:#3a4250;color:#e9edf2;border:0;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer}',
-    '.btn:hover{background:#4a5466}',
-    '.warn{margin-top:9px;font-size:11px;line-height:1.35;color:#8b95a5;border-top:1px solid #333a45;padding-top:8px}'
+    '.foot{display:flex;gap:8px;margin-top:10px}',
+    '.field{flex:1;display:flex;flex-direction:column;gap:4px;font-size:10px;color:#7d8b9c;text-transform:uppercase;letter-spacing:.5px;font-weight:600}',
+    'select{background:#1a212b;color:#e8edf3;border:1px solid #2b3645;border-radius:8px;padding:4px 6px;font-size:12px;outline:none;cursor:pointer}',
+    '.warn{margin-top:10px;font-size:10.5px;line-height:1.4;color:#7d8b9c;border-top:1px solid #222a35;padding-top:8px}'
   ].join('');
 
   function buildPanel() {
@@ -429,39 +534,63 @@
     var panel = document.createElement('div');
     panel.className = 'panel';
     panel.innerHTML =
-      '<div class="head"><span class="title">&#9822; Mejores movimientos</span><button class="min" title="Ocultar">&#8211;</button></div>' +
+      '<div class="head">' +
+        '<img class="logo" alt="">' +
+        '<div class="titles"><div class="title">Mejores movimientos</div><div class="sub">Chess.com · Stockfish</div></div>' +
+        '<button class="iconbtn pause" title="Pausar">&#10074;&#10074;</button>' +
+        '<button class="iconbtn min" title="Ocultar">&#8211;</button>' +
+      '</div>' +
       '<div class="body">' +
-        '<div class="status"><span class="turn">Turno: <b>—</b></span><span class="eng">Cargando motor…</span></div>' +
+        '<div class="status"><span class="pill turn">—</span><span class="eng"><span class="dot"></span><span class="engt">Cargando motor…</span></span></div>' +
+        '<div class="evalbar"><div class="evfill"></div></div>' +
         '<div class="rows"><div class="msg">Esperando el tablero…</div></div>' +
         '<div class="foot">' +
-          '<label>Fuerza <select><option value="rapido">Rápido</option><option value="normal">Normal</option><option value="fuerte">Fuerte</option></select></label>' +
-          '<button class="btn pause">Pausar</button>' +
+          '<label class="field">Estilo<select class="styleSel"><option value="agresivo">Agresivo</option><option value="preciso">Preciso</option></select></label>' +
+          '<label class="field">Fuerza<select class="depthSel"><option value="rapido">Rápido</option><option value="normal">Normal</option><option value="fuerte">Fuerte</option></select></label>' +
         '</div>' +
         '<div class="warn">Solo para análisis y estudio. Usar esta ayuda en partidas en vivo viola las normas de chess.com.</div>' +
       '</div>';
     root.appendChild(panel);
 
+    try { panel.querySelector('.logo').src = chrome.runtime.getURL('icons/icon48.png'); } catch (e) {}
+
     ui.panel = panel;
     ui.body = panel.querySelector('.body');
-    ui.turn = panel.querySelector('.turn b');
-    ui.eng = panel.querySelector('.eng');
+    ui.turn = panel.querySelector('.turn');
+    ui.dot = panel.querySelector('.dot');
+    ui.engt = panel.querySelector('.engt');
+    ui.evfill = panel.querySelector('.evfill');
     ui.rows = panel.querySelector('.rows');
-    ui.select = panel.querySelector('select');
+    ui.styleSel = panel.querySelector('.styleSel');
+    ui.depthSel = panel.querySelector('.depthSel');
     ui.pause = panel.querySelector('.pause');
-    ui.select.value = depthKey;
+    ui.styleSel.value = styleKey;
+    ui.depthSel.value = depthKey;
 
-    ui.select.addEventListener('change', function () {
-      depthKey = ui.select.value;
+    function reanalyze() {
       if (!paused && lastState) {
         shown = null;
         renderPanel();
+        drawArrows();
         requestAnalysis(lastState.fen);
       }
+    }
+
+    ui.styleSel.addEventListener('change', function () {
+      styleKey = ui.styleSel.value;
+      renderPanel();
+      drawArrows();
+    });
+
+    ui.depthSel.addEventListener('change', function () {
+      depthKey = ui.depthSel.value;
+      reanalyze();
     });
 
     ui.pause.addEventListener('click', function () {
       paused = !paused;
-      ui.pause.textContent = paused ? 'Reanudar' : 'Pausar';
+      ui.pause.innerHTML = paused ? '&#9654;' : '&#10074;&#10074;';
+      ui.pause.title = paused ? 'Reanudar' : 'Pausar';
       if (paused) {
         pendingFen = null;
         postToEngine({ type: 'stop' });
@@ -475,8 +604,8 @@
     panel.querySelector('.min').addEventListener('click', function () {
       var hidden = ui.body.style.display === 'none';
       ui.body.style.display = hidden ? '' : 'none';
-      panel.style.width = hidden ? '260px' : 'auto';
-      panel.style.minWidth = hidden ? '' : '210px';
+      panel.style.width = hidden ? '288px' : 'auto';
+      panel.style.minWidth = hidden ? '' : '200px';
     });
 
     // Arrastrar el panel con la cabecera
@@ -488,6 +617,7 @@
       panel.style.right = 'auto';
       panel.style.left = rect.left + 'px';
       panel.style.top = rect.top + 'px';
+      panel.style.width = rect.width + 'px';
       function onMove(ev) {
         var nx = Math.max(0, Math.min(window.innerWidth - 60, ev.clientX - ox));
         var ny = Math.max(0, Math.min(window.innerHeight - 40, ev.clientY - oy));
@@ -512,18 +642,50 @@
     });
   }
 
+  function setBar(pct) {
+    ui.evfill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  }
+
   function renderPanel() {
     if (!ui.panel) return;
 
+    var lines = shown && lastState && shown.fen === lastState.fen ? shown.lines : null;
+    var display = lines && lastState ? rankLines(lines, lastState.grid, lastState.turn) : null;
+
+    // Turno
     if (!lastState) {
       ui.turn.textContent = '—';
-      ui.eng.textContent = engineFailed ? 'Sin motor' : (engineReady ? 'Listo' : 'Cargando motor…');
+      ui.turn.className = 'pill turn';
     } else {
       ui.turn.textContent = lastState.turn === 'w' ? 'Blancas' : 'Negras';
-      ui.eng.textContent = engineFailed ? 'Sin motor' : (engineReady ? 'Stockfish' : 'Cargando motor…');
+      ui.turn.className = 'pill turn ' + lastState.turn;
     }
 
-    var lines = shown && lastState && shown.fen === lastState.fen ? shown.lines : null;
+    // Estado del motor
+    var analyzing = !!latestRequest && !!lastState && !paused && !engineFailed && (!shown || !shown.done);
+    ui.dot.className = 'dot' + (engineFailed ? ' err' : (analyzing ? ' live' : ''));
+    if (engineFailed) {
+      ui.engt.textContent = 'Sin motor';
+    } else if (!engineReady) {
+      ui.engt.textContent = 'Cargando motor…';
+    } else if (paused) {
+      ui.engt.textContent = 'En pausa';
+    } else if (shown && shown.depth && lastState) {
+      ui.engt.textContent = 'Stockfish · d' + shown.depth + (analyzing ? '' : ' ✓');
+    } else {
+      ui.engt.textContent = 'Stockfish · listo';
+    }
+
+    // Barra de evaluacion
+    if (!display || !display.length || !lastState) {
+      setBar(50);
+    } else {
+      var w = evalWhite(display[0].score, lastState.turn);
+      if (w === null) setBar(50);
+      else if (w >= 99) setBar(100);
+      else if (w <= -99) setBar(0);
+      else setBar(50 + (Math.max(-6, Math.min(6, w)) / 6) * 50);
+    }
 
     if (engineFailed) {
       ui.rows.innerHTML = '<div class="msg err">' + esc(engineFailed) + '</div>';
@@ -537,30 +699,27 @@
       ui.rows.innerHTML = '<div class="msg">Abre una partida o un análisis en Chess.com.</div>';
       return;
     }
-    if (!lines) {
+    if (!display) {
       ui.rows.innerHTML = '<div class="msg">' + (engineReady ? 'Analizando…' : 'Cargando motor…') + '</div>';
       return;
     }
-    if (!lines.length) {
+    if (!display.length) {
       ui.rows.innerHTML = '<div class="msg">Sin movimientos (¿fin de la partida?).</div>';
       return;
     }
 
     var html = '';
-    for (var i = 0; i < lines.length && i < 3; i++) {
-      var ln = lines[i];
+    for (var i = 0; i < display.length && i < 3; i++) {
+      var ln = display[i];
       var san = fmtSan(ln.pv[0], lastState.grid, ln.score);
       var ev = evalText(ln.score, lastState.turn);
       var cls = 'ev';
-      if (ln.score.type === 'cp') {
-        var w = ln.score.value * (lastState.turn === 'w' ? 1 : -1);
-        if (w > 20) cls += ' pos';
-        else if (w < -20) cls += ' neg';
-      } else {
-        var m = ln.score.value * (lastState.turn === 'w' ? 1 : -1);
-        cls += m > 0 ? ' pos' : ' neg';
+      var wv = evalWhite(ln.score, lastState.turn);
+      if (wv !== null) {
+        if (wv > 0.2) cls += ' pos';
+        else if (wv < -0.2) cls += ' neg';
       }
-      html += '<div class="row' + (i === 0 ? ' best' : '') + '">' +
+      html += '<div class="row' + (i === 0 ? ' best' : (i === 1 ? ' second' : '')) + '">' +
         '<span class="rk">' + (i + 1) + '</span>' +
         '<span class="mv">' + esc(san) + '</span>' +
         '<span class="' + cls + '">' + esc(ev) + '</span>' +
@@ -587,7 +746,7 @@
     };
   }
 
-  function addArrow(fromSq, toSq, color, opacity, state) {
+  function addArrow(fromSq, toSq, color, opacity, state, widthScale) {
     var a = squareCenter(state, fromSq);
     var b = squareCenter(state, toSq);
     var size = a.size;
@@ -595,8 +754,8 @@
     var len = Math.sqrt(dx * dx + dy * dy) || 1;
     var ux = dx / len, uy = dy / len;
     var headLen = Math.min(len * 0.45, size * 0.36);
-    var headW = size * 0.32;
-    var shaftW = size * 0.15;
+    var headW = size * 0.32 * widthScale;
+    var shaftW = size * 0.15 * widthScale;
     var start = { x: a.x + ux * size * 0.22, y: a.y + uy * size * 0.22 };
     var tip = { x: b.x - ux * size * 0.10, y: b.y - uy * size * 0.10 };
     var base = { x: tip.x - ux * headLen, y: tip.y - uy * headLen };
@@ -637,13 +796,14 @@
     if (!lastState.box || lastState.box.width < 100) return;
     if (lastState.box.top > window.innerHeight || lastState.box.top + lastState.box.height < 0) return;
 
-    var lines = shown.lines || [];
-    var colors = ['#22c55e', '#f59e0b'];
-    var opac = ['0.8', '0.55'];
+    var lines = rankLines(shown.lines || [], lastState.grid, lastState.turn);
+    var colors = ['#22c55e', '#ef4444']; // verde = mejor, rojo = segunda mejor
+    var opac = ['0.9', '0.8'];
+    var widthScale = [1, 0.9];
     for (var i = 0; i < lines.length && i < 2; i++) {
       var mv = lines[i].pv && lines[i].pv[0];
       if (!mv || mv.length < 4) continue;
-      addArrow(mv.slice(0, 2), mv.slice(2, 4), colors[i], opac[i], lastState);
+      addArrow(mv.slice(0, 2), mv.slice(2, 4), colors[i], opac[i], lastState, widthScale[i]);
     }
   }
 
@@ -706,9 +866,29 @@
     }
   }
 
+  var updateTimer = null;
+  function scheduleUpdate() {
+    if (updateTimer) return;
+    updateTimer = setTimeout(function () {
+      updateTimer = null;
+      update();
+    }, 50);
+  }
+
   function boot() {
     buildPanel();
     makeEngineFrame();
+
+    // Reaccion inmediata a los cambios del tablero y de la lista de movimientos.
+    try {
+      var obs = new MutationObserver(scheduleUpdate);
+      obs.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['class', 'orientation']
+      });
+    } catch (e) {}
 
     // Si el iframe del motor se pierde, se vuelve a crear.
     setInterval(function () {
@@ -719,8 +899,10 @@
       }
     }, 1500);
 
+    // Respaldo por si el observador no ve algun cambio.
+    setInterval(update, 700);
+
     update();
-    setInterval(update, 300);
   }
 
   if (document.readyState === 'loading') {

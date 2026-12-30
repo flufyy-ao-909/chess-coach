@@ -1,0 +1,63 @@
+# Mejores movimientos para Chess.com
+
+Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor en Chess.com, con Stockfish dentro del navegador (sin servidores externos).
+
+![Icono](icons/icon128.png)
+
+> **Aviso de juego limpio:** esta ayuda es solo para estudio y análisis. Usarla en partidas en vivo (contra personas o con clasificación) rompe las reglas de Chess.com y puede causar la expulsión de la cuenta. Chess.com permite el uso de motores en análisis, no durante el juego.
+
+## Qué hace
+
+- **Dos flechas sobre el tablero:** verde para el mejor movimiento y roja para el segundo mejor.
+- **Panel flotante** con el mejor movimiento, el segundo y el tercero, su evaluación y la profundidad alcanzada. Se puede arrastrar, ocultar y pausar.
+- **Modo Agresivo:** cuando hay varias jugadas casi iguales de buenas, elige la más agresiva (capturas, coronaciones, enroques, peones que avanzan hacia el rey rival y piezas cerca del rey rival). Con **Preciso** se usa siempre la mejor jugada del motor.
+- **Resultados al instante:** el panel muestra el movimiento en cuanto hay una primera lectura y lo mejora mientras el motor profundiza, sin esperar al final del análisis.
+- **Barra de evaluación** y detección automática del turno y de la orientación del tablero (blancas o negras abajo).
+- **Tres niveles de fuerza:** Rápido (profundidad 12), Normal (16) y Fuerte (20), con 4 líneas en paralelo.
+
+## Instalación
+
+1. Descarga el zip de la última versión en [Releases](../../releases) y descomprímelo.
+2. Abre `chrome://extensions` (o `edge://extensions`) y activa el **modo desarrollador**.
+3. Pulsa **Cargar descomprimida** y elige la carpeta descomprimida.
+4. Entra en Chess.com. El panel aparece arriba a la derecha.
+
+## Uso
+
+| Control | Qué hace |
+| --- | --- |
+| `❚❚` / `▶` | Pausar o reanudar el análisis |
+| `–` | Ocultar o mostrar el panel |
+| Arrastrar la cabecera | Mover el panel |
+| Estilo | Agresivo (por defecto) o Preciso |
+| Fuerza | Rápido, Normal o Fuerte |
+
+## Cómo funciona
+
+- Un script de contenido lee la posición del DOM de Chess.com (piezas, casillas, lista de movimientos) y construye el FEN: colocación, turno, derechos de enroque y captura al paso.
+- El motor corre en un `Worker` dentro de un iframe de la extensión (`engine.html` + `engine.js`), porque los scripts de contenido no pueden crear workers de `chrome-extension://`.
+- El protocolo es UCI. Se piden 4 líneas (`MultiPV 4`) y el motor envía resultados parciales en cada profundidad, además del resultado final.
+- En modo Agresivo, las líneas a menos de 45 centipeones de la mejor reciben un bonus táctica y se ordenan de nuevo.
+- Las flechas se dibujan en un SVG fijo sobre el tablero, calculando el centro de cada casilla a partir de la posición real de las 64 casillas.
+
+## Estructura
+
+```
+manifest.json    Configuración de la extensión (MV3)
+content.js       Lectura del tablero, panel, flechas y lógica del análisis
+engine.html      Página mínima que carga el motor en el iframe oculto
+engine.js        Puente UCI con Stockfish (resultados parciales y finales)
+stockfish.wasm.js, stockfish.wasm   Stockfish 10 compilado a WebAssembly
+icons/           Iconos de la extensión (16, 32, 48 y 128 px)
+```
+
+## Limitaciones
+
+- Depende de la estructura del DOM de Chess.com. Si Chess.com cambia sus clases o selectores, habrá que ajustar `content.js`.
+- Los derechos de enroque se deducen de la posición (rey y torre en su casilla inicial), no del historial de la partida.
+- La evaluación y el orden de las jugadas son orientativos; el motor es Stockfish 10 en WebAssembly.
+
+## Créditos y licencia
+
+- Motor: [Stockfish](https://stockfishchess.org/) 10 en WebAssembly, vía [`stockfish.js`](https://www.npmjs.com/package/stockfish.js) 10.0.2 (GPLv3).
+- Este proyecto se publica bajo la licencia [GPL-3.0](LICENSE) por incluir Stockfish.

@@ -1,5 +1,6 @@
 /* Motor Stockfish en un iframe de la extension.
-   Recibe ordenes por postMessage y devuelve el resultado al content script. */
+   Recibe ordenes por postMessage y devuelve resultados parciales (cada vez que
+   sube la profundidad) y el resultado final al content script. */
 (function () {
   'use strict';
 
@@ -17,8 +18,9 @@
   }
 
   var ready = false;
-  var current = null; // busqueda en curso: {id, fen, depth, multipv, lines}
+  var current = null; // busqueda en curso: {id, fen, depth, multipv, lines, maxDepth, lastEmit}
   var pending = null; // ultima busqueda pedida mientras otra termina
+  var EMIT_EVERY = 55; // ms minimos entre resultados parciales
 
   worker.onerror = function (e) {
     emit({ type: 'error', message: 'Error del motor: ' + (e.message || 'desconocido') });
@@ -32,6 +34,15 @@
     worker.postMessage(cmd);
   }
 
+  function snapshot(search) {
+    var lines = [];
+    Object.keys(search.lines).forEach(function (k) {
+      lines.push(search.lines[k]);
+    });
+    lines.sort(function (a, b) { return a.multipv - b.multipv; });
+    return lines;
+  }
+
   function handleLine(line) {
     if (line === 'uciok') {
       send('isready');
@@ -40,6 +51,9 @@
     if (line === 'readyok') {
       if (!ready) {
         ready = true;
+        // Mas memoria de hash = busqueda mas rapida en la misma profundidad.
+        send('setoption name Hash value 32');
+        send('setoption name Clear Hash');
         emit({ type: 'ready' });
       }
       if (!current && pending) {
@@ -57,16 +71,12 @@
       if (current) {
         var done = current;
         current = null;
-        var lines = [];
-        Object.keys(done.lines).forEach(function (k) {
-          lines.push(done.lines[k]);
-        });
-        lines.sort(function (a, b) { return a.multipv - b.multipv; });
         emit({
           type: 'result',
           id: done.id,
           bestmove: line.split(/\s+/)[1] || '',
-          lines: lines
+          depth: done.maxDepth,
+          lines: snapshot(done)
         });
       }
       if (pending) {
@@ -106,10 +116,18 @@
       score: info.score,
       pv: info.pv
     };
+    if (info.depth > search.maxDepth) search.maxDepth = info.depth;
+
+    // Resultado parcial: la interfaz muestra el movimiento sin esperar el final.
+    var now = Date.now();
+    if (now - search.lastEmit >= EMIT_EVERY) {
+      search.lastEmit = now;
+      emit({ type: 'partial', id: search.id, depth: search.maxDepth, lines: snapshot(search) });
+    }
   }
 
   function start(req) {
-    current = { id: req.id, fen: req.fen, depth: req.depth, multipv: req.multipv, lines: {} };
+    current = { id: req.id, fen: req.fen, depth: req.depth, multipv: req.multipv, lines: {}, maxDepth: 0, lastEmit: 0 };
     send('setoption name MultiPV value ' + req.multipv);
     send('position fen ' + req.fen);
     send('go depth ' + req.depth);
@@ -132,7 +150,7 @@
     var d = e.data;
     if (!d || d.source !== 'fbchess-ui') return;
     if (d.type === 'analyze') {
-      analyze({ id: d.id, fen: d.fen, depth: d.depth || 12, multipv: d.multipv || 3 });
+      analyze({ id: d.id, fen: d.fen, depth: d.depth || 12, multipv: d.multipv || 4 });
     } else if (d.type === 'stop') {
       pending = null;
       if (current) send('stop');
