@@ -1,4 +1,4 @@
-/* Motor Stockfish en un iframe de la extension.
+/* Motor Stockfish (Stockfish 19 lite, NNUE) en un iframe de la extension.
    Recibe ordenes por postMessage y devuelve resultados parciales (cada vez que
    sube la profundidad) y el resultado final al content script. */
 (function () {
@@ -11,16 +11,16 @@
 
   var worker;
   try {
-    worker = new Worker('stockfish.wasm.js');
+    worker = new Worker('stockfish.js');
   } catch (err) {
     emit({ type: 'error', message: 'No se pudo cargar el motor: ' + (err && err.message ? err.message : err) });
     return;
   }
 
   var ready = false;
-  var current = null; // busqueda en curso: {id, fen, depth, multipv, lines, maxDepth, lastEmit}
+  var current = null; // busqueda en curso
   var pending = null; // ultima busqueda pedida mientras otra termina
-  var EMIT_EVERY = 55; // ms minimos entre resultados parciales
+  var EMIT_EVERY = 25; // ms minimos entre resultados parciales (rapido para mostrar algo pronto)
 
   worker.onerror = function (e) {
     emit({ type: 'error', message: 'Error del motor: ' + (e.message || 'desconocido') });
@@ -51,9 +51,10 @@
     if (line === 'readyok') {
       if (!ready) {
         ready = true;
-        // Mas memoria de hash = busqueda mas rapida en la misma profundidad.
-        send('setoption name Hash value 32');
+        // Mas memoria de hash = busqueda mas fuerte y estable en la misma profundidad.
+        send('setoption name Hash value 64');
         send('setoption name Clear Hash');
+        send('setoption name Threads value 1');
         emit({ type: 'ready' });
       }
       if (!current && pending) {
@@ -130,7 +131,9 @@
     current = { id: req.id, fen: req.fen, depth: req.depth, multipv: req.multipv, lines: {}, maxDepth: 0, lastEmit: 0 };
     send('setoption name MultiPV value ' + req.multipv);
     send('position fen ' + req.fen);
-    send('go depth ' + req.depth);
+    var cmd = 'go depth ' + req.depth;
+    if (req.movetime) cmd += ' movetime ' + req.movetime;
+    send(cmd);
   }
 
   function analyze(req) {
@@ -150,7 +153,7 @@
     var d = e.data;
     if (!d || d.source !== 'fbchess-ui') return;
     if (d.type === 'analyze') {
-      analyze({ id: d.id, fen: d.fen, depth: d.depth || 12, multipv: d.multipv || 4 });
+      analyze({ id: d.id, fen: d.fen, depth: d.depth || 12, multipv: d.multipv || 3, movetime: d.movetime || 0 });
     } else if (d.type === 'stop') {
       pending = null;
       if (current) send('stop');

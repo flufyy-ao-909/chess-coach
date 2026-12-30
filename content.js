@@ -9,8 +9,9 @@
   if (window.__fbChessLoaded) return;
   window.__fbChessLoaded = true;
 
-  var DEPTHS = { rapido: 12, normal: 16, fuerte: 20 };
-  var MULTIPV = 4;
+  var DEPTHS = { rapido: 14, normal: 18, fuerte: 22 };
+  var MOVETIME = { rapido: 500, normal: 1000, fuerte: 2000 };
+  var MULTIPV = 3;
   var depthKey = 'normal';
   var styleKey = 'agresivo'; // 'agresivo' | 'preciso'
   var paused = false;
@@ -346,7 +347,8 @@
       type: 'analyze',
       id: latestRequest.id,
       fen: fen,
-      depth: DEPTHS[depthKey] || 16,
+      depth: DEPTHS[depthKey] || 18,
+      movetime: MOVETIME[depthKey] || 1000,
       multipv: MULTIPV
     });
   }
