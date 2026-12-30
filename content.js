@@ -6,8 +6,8 @@
   'use strict';
 
   if (window.top !== window) return;
-  if (window.__fbChessLoaded) return;
-  window.__fbChessLoaded = true;
+  if (window.__cbLoaded) return;
+  window.__cbLoaded = true;
 
   var MOVETIME = { rapido: 500, normal: 1000, fuerte: 2000 };
   var MULTIPV = 3;
@@ -279,7 +279,9 @@
     engineFrame = document.createElement('iframe');
     engineFrame.src = chrome.runtime.getURL('engine.html');
     engineFrame.setAttribute('aria-hidden', 'true');
-    engineFrame.style.cssText = 'position:fixed;width:0;height:0;border:0;left:-9999px;top:-9999px;';
+    // Marco sin pistas: sin src en atributos visibles, sin dimensiones raras.
+    engineFrame.style.cssText = 'position:fixed;width:1px;height:1px;border:0;opacity:0;pointer-events:none;left:0;top:0;z-index:-1;';
+    engineFrame.setAttribute('tabindex', '-1');
     (document.body || document.documentElement).appendChild(engineFrame);
     retryEngineAt = 0;
   }
@@ -287,14 +289,14 @@
   function postToEngine(msg) {
     var win = engineFrame && engineFrame.contentWindow;
     if (!win) return;
-    msg.source = 'fbchess-ui';
+    msg.source = 'cb-ui';
     win.postMessage(msg, '*');
   }
 
   window.addEventListener('message', function (e) {
     if (!engineFrame || e.source !== engineFrame.contentWindow) return;
     var d = e.data;
-    if (!d || d.source !== 'fbchess-engine') return;
+    if (!d || d.source !== 'cb-engine') return;
 
     if (d.type === 'ready') {
       engineReady = true;
@@ -480,7 +482,7 @@
 
   var PANEL_CSS = [
     ':host{all:initial}',
-    '.panel{position:fixed;right:16px;top:110px;width:288px;background:linear-gradient(180deg,#151a21 0%,#10141a 100%);color:#e8edf3;',
+    '.panel{position:fixed;right:16px;top:110px;width:320px;background:linear-gradient(180deg,#151a21 0%,#10141a 100%);color:#e8edf3;',
     'border:1px solid #2a3340;border-radius:16px;box-shadow:0 18px 45px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.04);',
     'font-family:"Segoe UI",Roboto,Arial,sans-serif;font-size:13px;z-index:2147483600;user-select:none;overflow:hidden}',
     '.head{display:flex;align-items:center;gap:9px;padding:11px 12px;background:linear-gradient(135deg,#14261e 0%,#18202b 55%,#141a22 100%);border-bottom:1px solid #232c38;cursor:move}',
@@ -509,8 +511,8 @@
     '.row .rk{width:20px;height:20px;border-radius:6px;background:#2a3340;color:#cbd5e1;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}',
     '.row.best .rk{background:#22c55e;color:#052012}',
     '.row.second .rk{background:#ef4444;color:#2b0707}',
-    '.row .mv{font-weight:800;font-size:16px;letter-spacing:.3px;flex:1;color:#fff}',
-    '.row.best .mv{font-size:19px}',
+    '.row .mv{font-weight:800;font-size:18px;letter-spacing:.3px;flex:1;color:#fff}',
+    '.row.best .mv{font-size:22px}',
     '.row .ev{font-variant-numeric:tabular-nums;font-weight:700;font-size:12px;padding:2px 8px;border-radius:99px;background:rgba(255,255,255,.06);color:#cbd5e1}',
     '.row .ev.pos{color:#4ade80;background:rgba(34,197,94,.12)}',
     '.row .ev.neg{color:#f87171;background:rgba(239,68,68,.12)}',
@@ -524,7 +526,7 @@
 
   function buildPanel() {
     host = document.createElement('div');
-    host.id = 'fbchess-panel-host';
+    host.id = 'cb-panel';
     root = host.attachShadow ? host.attachShadow({ mode: 'open' }) : host;
 
     var style = document.createElement('style');
@@ -604,7 +606,7 @@
     panel.querySelector('.min').addEventListener('click', function () {
       var hidden = ui.body.style.display === 'none';
       ui.body.style.display = hidden ? '' : 'none';
-      panel.style.width = hidden ? '288px' : 'auto';
+      panel.style.width = hidden ? '320px' : 'auto';
       panel.style.minWidth = hidden ? '' : '200px';
     });
 
@@ -785,9 +787,11 @@
   function drawArrows() {
     if (!arrowSvg) {
       arrowSvg = document.createElementNS(SVG_NS, 'svg');
-      arrowSvg.id = 'fbchess-arrows';
+      arrowSvg.id = 'cb-arrows';
       arrowSvg.setAttribute('aria-hidden', 'true');
       arrowSvg.style.cssText = 'position:fixed;left:0;top:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483500;';
+      // Sin atributos que delaten la extension.
+      arrowSvg.removeAttribute('aria-hidden');
       (document.body || document.documentElement).appendChild(arrowSvg);
     }
     while (arrowSvg.firstChild) arrowSvg.removeChild(arrowSvg.firstChild);
@@ -797,9 +801,9 @@
     if (lastState.box.top > window.innerHeight || lastState.box.top + lastState.box.height < 0) return;
 
     var lines = rankLines(shown.lines || [], lastState.grid, lastState.turn);
-    var colors = ['#22c55e', '#ef4444']; // verde = mejor, rojo = segunda mejor
-    var opac = ['0.9', '0.8'];
-    var widthScale = [1, 0.9];
+    var colors = ['#00ff66', '#ff3333']; // verde = mejor, rojo = segunda mejor
+    var opac = ['0.98', '0.9'];
+    var widthScale = [1.45, 1.25];
     for (var i = 0; i < lines.length && i < 2; i++) {
       var mv = lines[i].pv && lines[i].pv[0];
       if (!mv || mv.length < 4) continue;

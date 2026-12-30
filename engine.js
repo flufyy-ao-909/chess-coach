@@ -5,7 +5,7 @@
   'use strict';
 
   function emit(msg) {
-    msg.source = 'fbchess-engine';
+    msg.source = 'cb-engine';
     parent.postMessage(msg, '*');
   }
 
@@ -150,7 +150,7 @@
 
   window.addEventListener('message', function (e) {
     var d = e.data;
-    if (!d || d.source !== 'fbchess-ui') return;
+    if (!d || d.source !== 'cb-ui') return;
     if (d.type === 'analyze') {
       analyze({ id: d.id, fen: d.fen, multipv: d.multipv || 3, movetime: d.movetime || 1000 });
     } else if (d.type === 'stop') {
