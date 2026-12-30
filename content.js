@@ -9,7 +9,6 @@
   if (window.__fbChessLoaded) return;
   window.__fbChessLoaded = true;
 
-  var DEPTHS = { rapido: 14, normal: 18, fuerte: 22 };
   var MOVETIME = { rapido: 500, normal: 1000, fuerte: 2000 };
   var MULTIPV = 3;
   var depthKey = 'normal';
@@ -347,7 +346,6 @@
       type: 'analyze',
       id: latestRequest.id,
       fen: fen,
-      depth: DEPTHS[depthKey] || 18,
       movetime: MOVETIME[depthKey] || 1000,
       multipv: MULTIPV
     });
@@ -538,7 +536,7 @@
     panel.innerHTML =
       '<div class="head">' +
         '<img class="logo" alt="">' +
-        '<div class="titles"><div class="title">Mejores movimientos</div><div class="sub">Chess.com · Stockfish</div></div>' +
+        '<div class="titles"><div class="title">chess-coach</div><div class="sub">Chess.com · Stockfish</div></div>' +
         '<button class="iconbtn pause" title="Pausar">&#10074;&#10074;</button>' +
         '<button class="iconbtn min" title="Ocultar">&#8211;</button>' +
       '</div>' +

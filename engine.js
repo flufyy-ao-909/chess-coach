@@ -131,9 +131,8 @@
     current = { id: req.id, fen: req.fen, depth: req.depth, multipv: req.multipv, lines: {}, maxDepth: 0, lastEmit: 0 };
     send('setoption name MultiPV value ' + req.multipv);
     send('position fen ' + req.fen);
-    var cmd = 'go depth ' + req.depth;
-    if (req.movetime) cmd += ' movetime ' + req.movetime;
-    send(cmd);
+    // Solo limite de tiempo: el motor no corta antes por profundidad ni tarda mas.
+    send('go movetime ' + (req.movetime || 1000));
   }
 
   function analyze(req) {
@@ -153,7 +152,7 @@
     var d = e.data;
     if (!d || d.source !== 'fbchess-ui') return;
     if (d.type === 'analyze') {
-      analyze({ id: d.id, fen: d.fen, depth: d.depth || 12, multipv: d.multipv || 3, movetime: d.movetime || 0 });
+      analyze({ id: d.id, fen: d.fen, multipv: d.multipv || 3, movetime: d.movetime || 1000 });
     } else if (d.type === 'stop') {
       pending = null;
       if (current) send('stop');

@@ -1,4 +1,4 @@
-# Mejores movimientos para Chess.com
+# chess-coach
 
 Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor en Chess.com, con Stockfish dentro del navegador (sin servidores externos).
 
@@ -13,7 +13,7 @@ Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor
 - **Modo Agresivo:** cuando hay varias jugadas casi iguales de buenas, elige la más agresiva (capturas, coronaciones, enroques, peones que avanzan hacia el rey rival y piezas cerca del rey rival). Con **Preciso** se usa siempre la mejor jugada del motor.
 - **Resultados al instante:** el panel muestra el movimiento en cuanto hay una primera lectura y lo mejora mientras el motor profundiza, sin esperar al final del análisis.
 - **Barra de evaluación** y detección automática del turno y de la orientación del tablero (blancas o negras abajo).
-- **Tres niveles de fuerza:** Rápido (profundidad 12), Normal (16) y Fuerte (20), con 4 líneas en paralelo.
+- **Tres niveles de fuerza por tiempo:** Rápido (0,5 s), Normal (1 s) y Fuerte (2 s). El motor usa solo el límite de tiempo, sin corte por profundidad.
 
 ## Instalación
 
@@ -36,7 +36,7 @@ Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor
 
 - Un script de contenido lee la posición del DOM de Chess.com (piezas, casillas, lista de movimientos) y construye el FEN: colocación, turno, derechos de enroque y captura al paso.
 - El motor corre en un `Worker` dentro de un iframe de la extensión (`engine.html` + `engine.js`), porque los scripts de contenido no pueden crear workers de `chrome-extension://`.
-- El protocolo es UCI. Se piden 4 líneas (`MultiPV 4`) y el motor envía resultados parciales en cada profundidad, además del resultado final.
+- El protocolo es UCI. Se piden 3 líneas (`MultiPV 3`) y el motor envía resultados parciales cada 25 ms, además del resultado final.
 - En modo Agresivo, las líneas a menos de 45 centipeones de la mejor reciben un bonus táctica y se ordenan de nuevo.
 - Las flechas se dibujan en un SVG fijo sobre el tablero, calculando el centro de cada casilla a partir de la posición real de las 64 casillas.
 
