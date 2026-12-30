@@ -9,8 +9,8 @@
   if (window.__ccLoaded) return;
   window.__ccLoaded = true;
 
-  var MOVETIME = { rapido: 500, normal: 1000, fuerte: 2000 };
-  var MULTIPV = 3;
+  var MOVETIME = { rapido: 250, normal: 1000, fuerte: 2000 };
+  var MULTIPV = { rapido: 2, normal: 3, fuerte: 3 };
   var depthKey = 'normal';
   var styleKey = 'agresivo'; // 'agresivo' | 'preciso'
   var paused = false;
@@ -346,7 +346,7 @@
       id: latestRequest.id,
       fen: fen,
       movetime: MOVETIME[depthKey] || 1000,
-      multipv: MULTIPV
+      multipv: (typeof MULTIPV === 'object' ? (MULTIPV[depthKey] || 3) : MULTIPV)
     });
   }
 
@@ -418,6 +418,36 @@
   }
 
   // Bonus de agresividad: premia capturas, coronaciones, enroques y ataques al rey.
+  // Comprueba si la casilla (f,r) ataca al rey enemigo en el tablero dado.
+  function attacksKing(grid, f, r, turn, enemyKing) {
+    if (!enemyKing) return false;
+    var ekf = enemyKing.file, ekr = enemyKing.rank;
+    var df = Math.abs(ekf - f), dr = Math.abs(ekr - r);
+    var piece = (cell(grid, f, r) || '').toUpperCase();
+    if (piece === 'N') return (df === 1 && dr === 2) || (df === 2 && dr === 1);
+    if (piece === 'K') return df <= 1 && dr <= 1 && (df + dr > 0);
+    if (piece === 'P') {
+      var dir = turn === 'w' ? 1 : -1;
+      // peon ataca en diagonal hacia adelante
+      return dr === 1 && df === 1 && (ekr - r) === dir;
+    }
+    // Piezas deslizantes: comprobar linea de vision sin bloqueos
+    var sameFile = f === ekf, sameRank = r === ekr, sameDiag = df === dr;
+    if (!sameFile && !sameRank && !sameDiag) return false;
+    // verificar que no haya bloqueos entre (f,r) y (ekf,ekr)
+    var sf = ekf > f ? 1 : (ekf < f ? -1 : 0);
+    var sr = ekr > r ? 1 : (ekr < r ? -1 : 0);
+    var cf = f + sf, cr = r + sr;
+    while (cf !== ekf || cr !== ekr) {
+      if (cell(grid, cf, cr) !== '') return false;
+      cf += sf; cr += sr;
+    }
+    if (piece === 'Q') return true;
+    if (piece === 'R') return sameFile || sameRank;
+    if (piece === 'B') return sameDiag;
+    return false;
+  }
+
   function aggroBonus(uci, grid, turn) {
     if (!uci || uci.length < 4) return 0;
     var ff = uci.charCodeAt(0) - 96, fr = parseInt(uci[1], 10);
@@ -443,12 +473,17 @@
       if (dist <= 1) bonus += 25;                              // pieza junto al rey rival
       else if (dist === 2) bonus += 10;
     }
+    // Bonus por jaque: si el movimiento ataca al rey enemigo
+    if (ek && attacksKing(grid, tf, tr, turn, ek)) bonus += 35;
+    // Control del centro
+    var centerSquares = { '44':1, '54':1, '45':1, '55':1, '34':1, '64':1, '35':1, '65':1 };
+    if (centerSquares[tf + '' + tr]) bonus += 8;
     return bonus;
   }
 
   // En modo agresivo, entre lineas casi iguales de buenas, elige la mas agresiva.
   // La diferencia maxima permitida con la mejor evaluacion es AGGRO_WINDOW centipeones.
-  var AGGRO_WINDOW = 45;
+  var AGGRO_WINDOW = 60;
 
   function rankLines(lines, grid, turn) {
     if (!lines || lines.length < 2 || styleKey !== 'agresivo') return lines;
