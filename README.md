@@ -1,6 +1,6 @@
 # chess-coach
 
-Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor en Chess.com, con Stockfish dentro del navegador (sin servidores externos).
+Extensión para Chrome y Edge que muestra el mejor movimiento y el segundo mejor en Chess.com, con Stockfish dentro del navegador (sin servidores externos). También hay una versión para Safari en iOS con la app Userscripts (ver [iOS](#ios-safari-con-la-app-userscripts)).
 
 ![Icono](icons/icon128.png)
 
@@ -46,8 +46,24 @@ content.js       Lectura del tablero, panel, flechas y lógica del análisis
 engine.html      Página mínima que carga el motor en el iframe oculto
 engine.js        Puente UCI con Stockfish (resultados parciales y finales)
 stockfish.wasm.js, stockfish.wasm   Stockfish 10 compilado a WebAssembly
+ios/             Versión para iOS: userscript de Userscripts y su puente
 icons/           Iconos de la extensión (16, 32, 48 y 128 px)
 ```
+
+## iOS (Safari con la app Userscripts)
+
+La extensión de Chrome/Edge no se puede instalar en iOS. Para Safari hay un userscript que reutiliza `content.js` tal cual.
+
+1. Instala la app **Userscripts** en el iPhone o iPad y activa su extensión en Ajustes de Safari (con permiso para `chess.com`).
+2. Copia el contenido de [`ios/chess-coach.user.js`](ios/chess-coach.user.js) y pégalo en un script nuevo de la app.
+3. Abre `https://www.chess.com` en Safari. El panel aparece arriba a la derecha.
+
+Cómo funciona: el userscript carga `ios/chrome-shim.js` y `content.js` desde jsDelivr con `@require`. El puente define `chrome.runtime.getURL()` y lo apunta a jsDelivr, que también sirve `engine.html`, `engine.js`, `stockfish.js` y `stockfish.wasm` desde este repositorio. Hace falta conexión a internet para cargar el motor.
+
+Limitaciones en iOS:
+
+- Está pensado para la web móvil de Chess.com; si cambia el diseño, habrá que ajustar los selectores.
+- Safari tiene límites de memoria más estrictos. Si el motor tarda o falla, usa la fuerza Rápido.
 
 ## Limitaciones
 
